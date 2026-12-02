@@ -1,0 +1,4 @@
+kubectl kustomize \
+  https://github.com/kubernetes-sigs/node-feature-discovery/deployment/overlays/default > node-feature-discovery.yaml
+
+kubectl apply -f node-feature-discovery.yaml

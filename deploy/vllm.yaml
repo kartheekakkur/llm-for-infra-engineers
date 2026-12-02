@@ -1,0 +1,89 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vllm
+  namespace: llm
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: vllm
+  template:
+    metadata:
+      labels:
+        app: vllm
+    spec:
+      enableServiceLinks: false
+      initContainers:
+        - name: download-model
+          image: python:3.12-slim
+          command: ["sh", "-c"]
+          args:
+            - |
+              pip install --no-cache-dir -q huggingface_hub && \
+              python -c "from huggingface_hub import snapshot_download; snapshot_download('Qwen/Qwen2.5-0.5B-Instruct', local_dir='/mnt/models')"
+          volumeMounts:
+            - name: models
+              mountPath: /mnt/models
+      containers:
+        - name: vllm
+          # CPU build, not vllm/vllm-openai, since my lab environment does not support any GPUs
+          image: public.ecr.aws/q9t5s3a7/vllm-cpu-release-repo:v0.25.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - "--model=/mnt/models"
+            - "--served-model-name=Qwen/Qwen2.5-0.5B-Instruct"
+            - "--dtype=bfloat16"
+            - "--max-model-len=4096"
+            - "--max-num-seqs=4"
+            - "--port=8000"
+          env:
+            - name: VLLM_CPU_KVCACHE_SPACE   # GiB reserved for KV cache
+              value: "4"
+          ports:
+            - containerPort: 8000
+          resources:
+            requests:
+              cpu: "4"
+              memory: 8Gi
+            limits:
+              cpu: "6"
+              memory: 12Gi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 10
+            failureThreshold: 60      # up to 10 min for model load on CPU
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 10
+          volumeMounts:
+            - name: models
+              mountPath: /mnt/models
+            - name: shm
+              mountPath: /dev/shm
+      volumes:
+        - name: models
+          emptyDir:
+            sizeLimit: 4Gi
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 2Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vllm
+  namespace: llm
+spec:
+  selector:
+    app: vllm
+  ports:
+    - port: 8000
+      targetPort: 8000
