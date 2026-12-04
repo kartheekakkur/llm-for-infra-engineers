@@ -1,0 +1,12 @@
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: smollm-135m
+  namespace: kserve-test
+spec:
+  predictor:
+    model:
+      modelFormat:
+        name: vLLM
+      runtime: vllm-cpu-arm64
+      storageUri: hf://HuggingFaceTB/SmolLM2-135M-Instruct
