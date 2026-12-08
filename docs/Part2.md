@@ -4,6 +4,8 @@
 
 A model is an algorithm trained on a specific dataset to produce inferences or predictions. As infrastructure engineers, we treat models largely as a black box. Our concern is running them reliably and at scale so end users get fast, correct predictions.
 
+<!--more-->
+
 Any model consists of three components:
 
 1. **Model Weights (Parameters):** The learned values (weights and biases) produced during training. This is the artifact we store, version, and load into memory at serving time. Its size (often GBs to hundreds of GBs for LLMs) drives most of our storage, memory, and GPU decisions.
@@ -128,7 +130,7 @@ Prediction: 1
 
 ## Inference Serving Framework
 
-Once a model is trained and we have the weights, architecture, and code from the model anatomy, it's time to serve it to user requests. We can use inference serving frameworks like vLLM or SGLang for this. At its core, an inference serving framework has two layers:
+Once a model is trained and we have the weights, architecture, and code from the model anatomy, it is time to serve it to user requests. We can use inference serving frameworks like vLLM or SGLang for this. At its core, an inference serving framework has two layers:
 
 1. **Engine:** Loads the weights, batches incoming requests, manages the KV cache, and runs the model on the GPU.
 2. **Server:** Sits on top of the engine, handles the networking, and exposes an OpenAI-compatible API so clients can talk to the engine without knowing anything about how it runs.
@@ -167,11 +169,11 @@ vllm serve Qwen/Qwen2.5-0.5B-Instruct --port 8000
 A few things in there map directly to what we just talked about:
 
 - **Two processes.** `APIServer` and `EngineCore` have different PIDs. That is the server/engine split, running live.
-- **Architecture resolution.** vLLM read the models config, saw `Qwen2ForCausalLM`, and matched it to code it already has. We'll come back to this in the formats section.
-- **KV cache.** The engine sizes its KV cache at startup and reports how many tokens it can hold and how many concurrent full-length requests that supports. This number will matter a lot when we talk about capacity planning.
+- **Architecture resolution.** vLLM read the model config, saw `Qwen2ForCausalLM`, and matched it to code it already has. 
+- **KV cache.** The engine sizes its KV cache at startup and reports how many tokens it can hold and how many concurrent full-length requests it supports. This number will matter a lot when we talk about capacity planning.
 - **Routes.** `/v1/chat/completions` is the OpenAI-compatible API, `/health` is your liveness/readiness probe target, and `/metrics` is a Prometheus endpoint. As infra people, those last two are the ones we all care about most.
 
-Now Lets send a request:
+Now let's send a request:
 
 ```bash
 curl http://localhost:8000/v1/chat/completions \
@@ -207,7 +209,7 @@ The API server records the following:
 
 This line is a tiny dashboard, and it tells you most of what you need to know about the health of a model server:
 
-- **Avg prompt / generation throughput:** Tokens per second, averaged over the last 10 seconds. Prompt throughput counts `prefill` tokens and generation throughput counts decode tokens. Our one request had 39 prompt tokens (`prefill`) and 38 generated tokens (`decode`), and 39 / 10s = 3.9 and 38 / 10s = 3.8. Ten seconds later, with no traffic, both read zero.
+- **Avg prompt / generation throughput:** Tokens per second, averaged over the last 10 seconds. Prompt throughput counts `prefill` tokens and generation throughput counts `decode` tokens. Our one request had 39 prompt tokens (`prefill`) and 38 generated tokens (`decode`), and 39 / 10s = 3.9 and 38 / 10s = 3.8. Ten seconds later, with no traffic, both read zero.
 - **Running / Waiting:** Requests the engine is actively processing versus requests queued behind them. A growing Waiting count means you are out of capacity, which makes it the first signal I would look at for autoscaling.
 - **KV cache usage:** The fraction of the KV cache blocks currently in use. It says "CPU" here because of my Mac setup. On an NVIDIA GPU it reads "GPU KV cache usage". When this nears 100%, the engine has to queue or preempt requests.
 - **Prefix cache hit rate:** How often a new request reuses cached KV blocks from earlier requests with a shared prefix, like a common system prompt. It is 0% here because we have sent exactly one request and there was nothing to reuse.
@@ -232,6 +234,6 @@ INFO:     127.0.0.1:54023 - "POST /v1/chat/completions HTTP/1.1" 200 OK
 
 And our 39-token prompt fills two of them (32 tokens), with 7 left over. The second request reused those two cached blocks and only ran prefill on the last 7 tokens, which is why prompt throughput dropped from 3.9 to 0.7 tokens/s. The hit rate is 32 cached tokens out of 78 looked up across both requests, or 41%. Generation throughput barely moved, because prefix caching skips prefill work but every output token still has to be decoded.
 
-Next:
+## Next:
 
-In the next blog, let us see how we can run this in Kubernetes and explore a model server Orchestrator like KServe.
+In the next blog, let us see how we can run this in Kubernetes and explore a model server controller like KServe.

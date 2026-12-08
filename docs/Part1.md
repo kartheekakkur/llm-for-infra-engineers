@@ -1,14 +1,17 @@
-# LLMs for Infrastructure Engineers
+# LLMs for Infrastructure Engineers - Part 1
 
-As an infrastructure engineer, I've always been curious about how LLM serving and inference work behind the scenes. The books I've read cover transformer architecture and how to build an LLM from scratch, but I don't use that knowledge day-to-day as an infrastructure engineer. Even though it helps to understand how transformer architecture and attention mechanisms work, I'm not inclined toward that. I plan to write this blog to cover the basics an Infrastructure Engineer needs to understand LLMs, focusing on the aspects that are challenging from an infrastructure point of view.
+## Intro
+As an infrastructure engineer, I've always been curious about how LLM serving and inference work behind the scenes. The books I've read cover transformer architecture and how to build an LLM from scratch, but I don't use that knowledge day-to-day as an infrastructure engineer. <!--more--> Even though it helps to understand how transformer architecture and attention mechanisms work, I'm not inclined toward that. I plan to write this blog to cover the basics an Infrastructure Engineer needs to understand LLMs, focusing on the aspects that are challenging from an infrastructure point of view.
+
+
 
 ### What are tokens?
 
 LLMs don't read the text the way we do. Before the model sees anything, the text is split into small **chunks** called **tokens**, and each chunk is mapped to a number called a token ID. The model only works with sequences of these IDs, and it also generates its output one token at a time.
 
-Tokens are not always whole words. On average, one token covers about 4 characters of English text. Take "An Apple a day keeps the doctor away." The model sees 9 tokens: each word, with its leading space attached, plus the period. Now take "That was an unbelievable shot by the batsman." Here, a long or uncommon word gets broken into pieces. "unbelievable" and "batsman" each split into multiple tokens, so a sentence of 8 words ends up as more than 8 tokens.
+Tokens are not always whole words. On average, one token covers about 4 characters of English text. Take "An Apple a day keeps the doctor away." The model sees 9 tokens: each word, with its leading space attached, plus the period. Now take "That was an unbelievable shot by the batsman." Here, a long or uncommon word gets broken into pieces. For example, "batsman" is split into multiple tokens, so a sentence of 8 words becomes more than 8 tokens.
 
-Here is an example using the OpenAI tokenizer called tiktoken that takes words and converts them into token IDs. The entire list of tokens a tokenizer knows is called its vocabulary, and each token has a fixed ID.
+Here is an example using the OpenAI tokenizer, called tiktoken, which converts text into token IDs. The entire list of tokens a tokenizer knows is called its vocabulary, and each token has a fixed ID.
 
 ```python
 import tiktoken
@@ -70,11 +73,13 @@ Tokens are units that almost everything is measured in:
 
 ### What are embeddings?
 
-Token IDs are numbers that carry no meaning by themselves. The model needs something richer to work with, so it keeps a table with one row for every token in its vocabulary. Each row is a list of numbers called a vector, and the token ID tells the model which row to pick. This vector is the token embedding.
+Token IDs are numbers that carry no meaning by themselves. The model needs something richer to work with, so it keeps a table with one row for every token in its **vocabulary**. Each row is a list of numbers called a vector, and the token ID tells the model which row to pick. This vector is the token embedding.
 
 These vectors are learned during training, and tokens that are used in similar ways end up with similar vectors. You can think of each vector as a point in a space with thousands of dimensions, where `king` and `queen` sit close together and `king` and `apple` sit far apart.
 
-The embedding table is real GPU memory. Its size is `vocabulary size × embedding dimension × bytes per number`. For a model with a 128,000-token vocabulary and 4,096 dimensions in FP16, that's about 1 GB. It's still a small slice of the total, though. A 7B to 8B model in FP16 has around 14 to 16 GB of weights, and most of that sits in the transformer layers.
+![embeddings](https://raw.githubusercontent.com/kartheekakkur/llm-for-infra-engineers/main/images/embedding.png)
+
+**The embedding table is real GPU memory**. Its size is `vocabulary size × embedding dimension × bytes per number`. For a model with a 128,000-token vocabulary and 4,096 dimensions in FP16, that's about 1 GB. It's still a small slice of the total, though. A 7B to 8B model in FP16 has around 14 to 16 GB of weights, and most of that sits in the transformer layers.
 
 The embedding is only the starting point. The vectors then pass through the transformer layers, which update them using the surrounding context. At the end, the output layer takes the model's final vector and turns it into a score for every token in the vocabulary, so the model can pick the next token. Unless the model reuses the embedding weights (tied embeddings), the output layer has its own matrix of the same size, which adds another 1 GB
 
@@ -122,9 +127,22 @@ Tied embeddings: True
 
 ### Model Inference:
 
-Now we understand what tokens and embeddings are. Next, let's walk through what happens when you send a prompt to an LLM and it generates a response. Running a trained model to produce output like this is called inference, as opposed to training, which is how the model learned its weights in the first place.
+Now we understand what tokens and embeddings are. Next, let's walk through what happens when you send a prompt to an LLM, and it generates a response. Running a trained model to produce output like this is called inference, as opposed to training, which is how the model learned its weights in the first place.
 
 Model Inference has two phases:
 
-1. Prefill: The model reads your whole prompt and produces the first output token
-2. Decode: the model generates the rest of the response one token at a time, feeding each token back in to produce the next. The decode phase continues till we reach EOS(end of sequence) or when context limit is reached.
+1. **Prefill**: The model reads your whole prompt and produces the first output token
+2. **Decode**: The model generates the rest of the response one token at a time, feeding each token back in to produce the next. The decode phase continues until it reaches EOS (end of sequence) or the context limit.
+
+![prefill-decode](https://raw.githubusercontent.com/kartheekakkur/llm-for-infra-engineers/main/images/prefill-decode.png)
+
+
+**Prefill** is usually **compute-bound**, where the model weights are loaded once and used on all prompt tokens together, so the GPU does a lot of math for every byte it reads. Along the way, it computes the query, key, and value (Q, K, V) and stores the key and value in the KV cache for the decode phase.
+
+**Decode** is **memory-bound**. At each step, the model generates just one token, but it still has to load all of the model weights from memory to do it, so the GPU does very little math for every byte it reads.
+
+Because LLMs are autoregressive, each new token depends on all the tokens before it. Without a cache, the model would recompute the keys and values of every earlier token at every step. The KV cache avoids this: the keys and values are stored once, and each step only computes them for the new token. The trade-off is that the cache is read from memory at every step too, and it grows with every token.
+
+### Next
+
+We covered some basics around tokens, embedding, and inference. In the next post, let us dive a little deeper into inference and model deployment. 
